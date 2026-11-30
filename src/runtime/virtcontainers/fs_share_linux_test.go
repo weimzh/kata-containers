@@ -259,3 +259,85 @@ func TestShareFileCopyGuestPath(t *testing.T) {
 		`container-id-[0-9a-f]{16}-resolv\.conf$`
 	assert.Regexp(t, expected, sharedFile.guestPath)
 }
+
+// A sandbox restored from the persist store never went through Prepare() in this
+// process, so FilesystemShare.prepared is false while the share directories are
+// still on disk.  That is the state the `shim delete` binary containerd runs after
+// the shim died operates on, and Cleanup() must still remove the directories
+// there, otherwise /run/kata-containers/shared/sandboxes/$sbx_id leaks forever.
+func TestFilesystemShareCleanupRestoredSandbox(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("Test disabled as requires root user")
+	}
+
+	assert := assert.New(t)
+
+	kataHostSharedDirSaved := kataHostSharedDir
+	testHostDir := t.TempDir()
+	kataHostSharedDir = func() string {
+		return testHostDir
+	}
+	defer func() {
+		kataHostSharedDir = kataHostSharedDirSaved
+	}()
+
+	sandboxID := "restored-sandbox"
+	sandboxPath := getSandboxPath(sandboxID)
+	require.NoError(t, os.MkdirAll(GetSharePath(sandboxID), sharedDirMode))
+	require.NoError(t, os.MkdirAll(getMountPath(sandboxID), DirMode))
+
+	s := &Sandbox{
+		ctx:        context.Background(),
+		id:         sandboxID,
+		containers: map[string]*Container{},
+	}
+
+	fsShare, err := NewFilesystemShare(s)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		fsShare.watcher.Close()
+	})
+	require.False(t, fsShare.prepared)
+
+	// The share path is a plain directory, not a mount point, so unmounting it
+	// fails with EINVAL.  That must not abort the cleanup before RemoveAll().
+	require.NoError(t, fsShare.Cleanup(context.Background()))
+
+	_, err = os.Stat(sandboxPath)
+	assert.True(os.IsNotExist(err), "sandbox share path should have been removed")
+}
+
+// Cleanup() must stay a no-op when there is nothing left on disk, so that it
+// remains safe to call repeatedly.
+func TestFilesystemShareCleanupNothingToDo(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("Test disabled as requires root user")
+	}
+
+	kataHostSharedDirSaved := kataHostSharedDir
+	testHostDir := t.TempDir()
+	kataHostSharedDir = func() string {
+		return testHostDir
+	}
+	defer func() {
+		kataHostSharedDir = kataHostSharedDirSaved
+	}()
+
+	sandboxID := "already-cleaned-sandbox"
+
+	s := &Sandbox{
+		ctx:        context.Background(),
+		id:         sandboxID,
+		containers: map[string]*Container{},
+	}
+
+	fsShare, err := NewFilesystemShare(s)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		fsShare.watcher.Close()
+	})
+	require.False(t, fsShare.prepared)
+
+	require.NoError(t, fsShare.Cleanup(context.Background()))
+	require.NoError(t, fsShare.Cleanup(context.Background()))
+}

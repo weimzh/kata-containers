@@ -112,7 +112,11 @@ func bindUnmountContainerShareDir(ctx context.Context, sharedDir, cID, target st
 	}
 
 	err := syscall.Unmount(destDir, syscall.MNT_DETACH|UmountNoFollow)
-	if err == syscall.ENOENT {
+	if err == syscall.ENOENT || err == syscall.EINVAL {
+		// EINVAL means the directory exists but is not a mount point, which
+		// happens for a sandbox restored from the persist store.  Returning an
+		// error here would abort FilesystemShare.Cleanup() before it removes
+		// the sandbox share directory.
 		mountLogger().WithError(err).WithField("share-dir", destDir).Warn()
 		return nil
 	}

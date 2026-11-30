@@ -58,6 +58,20 @@ func unmountNoFollow(path string) error {
 	return syscall.Unmount(path, syscall.MNT_DETACH|UmountNoFollow)
 }
 
+// unmountNoFollowIfMounted unmounts path and treats "not mounted" as success.
+//
+// A sandbox that was restored from the persist store may have no mount at all,
+// and EINVAL is what the kernel returns for a directory that is not a mount
+// point.  Failing on those would abort Cleanup() before the share directories
+// are removed, which is exactly the leak this tolerance prevents.
+func unmountNoFollowIfMounted(path string) error {
+	err := unmountNoFollow(path)
+	if err == syscall.ENOENT || err == syscall.EINVAL {
+		return nil
+	}
+	return err
+}
+
 // resolveRootDirWithBase returns the resolved (followed symlink) kubelet root path.
 // If base is non-empty it is used as the root; otherwise defaultKubernetesRootDir is used.
 func resolveRootDirWithBase(base string) string {
@@ -268,9 +282,22 @@ func (f *FilesystemShare) Cleanup(ctx context.Context) error {
 
 	// Cleanup is idempotent, i.e. can be called multiple times in a row, without failing
 	// and without modifying the filesystem state after the first call.
+	//
+	// f.prepared is state of this process, while the sandbox share directories are host
+	// state that outlives it.  A sandbox restored from the persist store never went
+	// through Prepare() in this process, so f.prepared is false even though the
+	// directories are still on disk.  That is the case for the `shim delete` binary
+	// containerd runs after the shim died, and skipping the teardown there leaks
+	// /run/kata-containers/shared/sandboxes/$sbx_id forever.  Only skip the work when
+	// there is genuinely nothing left on disk.
 	if !f.prepared {
-		f.Logger().Warn("Calling Cleanup() on an already cleaned up filesystem")
-		return nil
+		sandboxPath := getSandboxPath(f.sandbox.ID())
+		if _, statErr := os.Stat(sandboxPath); os.IsNotExist(statErr) {
+			f.Logger().Warn("Calling Cleanup() on an already cleaned up filesystem")
+			return nil
+		}
+		f.Logger().WithField("path", sandboxPath).
+			Info("cleaning up share path left over by a sandbox that was not prepared in this process")
 	}
 
 	// Toggle prepared to false if everything went fine.
@@ -288,7 +315,7 @@ func (f *FilesystemShare) Cleanup(ctx context.Context) error {
 	// Unmount shared path
 	path := GetSharePath(f.sandbox.ID())
 	f.Logger().WithField("path", path).Infof("Cleanup agent")
-	if err = unmountNoFollow(path); err != nil {
+	if err = unmountNoFollowIfMounted(path); err != nil {
 		f.Logger().WithError(err).Errorf("failed to unmount vm share path %s", path)
 		return err
 	}
