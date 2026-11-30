@@ -1230,6 +1230,28 @@ func (s *service) Shutdown(ctx context.Context, r *taskAPI.ShutdownRequest) (_ *
 	}
 	s.mu.Unlock()
 
+	// The sandbox share directories under /run/kata-containers/shared/sandboxes are
+	// host state that outlives this process.  containerd can issue Shutdown once the
+	// last container has been deleted while the sandbox container's exit is still
+	// being processed, in which case the teardown below has not started and
+	// teardownWg is still zero.  Exiting here would leave the sandbox behind for
+	// containerd's dead-shim cleanup, which restores it with a FilesystemShare that
+	// never went through Prepare() and therefore does not remove those directories.
+	// Run the teardown while this process still owns a prepared share.  teardownOnce
+	// serializes with the teardown started from wait() and from watchSandbox(), so
+	// Sandbox.Stop/Delete never run concurrently.
+	if s.sandbox != nil {
+		s.teardownOnce.Do(func() {
+			if err := s.sandbox.Stop(s.ctx, true); err != nil {
+				shimLog.WithField("sandbox", s.sandbox.ID()).WithError(err).Error("failed to stop sandbox")
+			}
+
+			if err := s.sandbox.Delete(s.ctx); err != nil {
+				shimLog.WithField("sandbox", s.sandbox.ID()).WithError(err).Error("failed to delete sandbox")
+			}
+		})
+	}
+
 	// Wait for any in-flight sandbox teardown started from wait() to finish
 	// before we exit.  The teardown runs without holding s.mu (so it doesn't
 	// block the Delete() RPC), so we cannot rely on s.mu above to serialize
