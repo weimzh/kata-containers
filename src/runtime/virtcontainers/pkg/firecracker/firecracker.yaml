@@ -718,6 +718,12 @@ definitions:
       stats_polling_interval_s:
         type: integer
         description: Interval in seconds between refreshing statistics. A non-zero value will enable the statistics. Defaults to 0.
+      # Not part of the Firecracker API v1.4.0 spec this file is based on.
+      # Added by hand: supported since Firecracker v1.14.0, and it can only
+      # be set when the VM is configured (not through the balloon update API).
+      free_page_reporting:
+        type: boolean
+        description: Whether the balloon should report the pages freed by the guest to the host, so that the host can reclaim them. Requires Firecracker v1.14.0 or newer. Defaults to false.
 
   BalloonUpdate:
     type: object

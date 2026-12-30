@@ -9,6 +9,7 @@ package virtcontainers
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,6 +207,68 @@ func TestFCGetTotalMemoryMB(t *testing.T) {
 	fc.config.MemorySize = 1024
 	memSize := fc.GetTotalMemoryMB(ctx)
 	assert.Equal(memSize, initialMemSize)
+}
+
+func TestFCSetBalloon(t *testing.T) {
+	assert := assert.New(t)
+
+	ctx := context.Background()
+
+	// The hypervisor version is not known yet while the configuration is
+	// built (fcInit() runs later), so it is set here to keep the test from
+	// running the hypervisor binary.
+	newFC := func(version string, reclaim, confidential bool) *firecracker {
+		fc := &firecracker{
+			fcConfig: &types.FcConfig{},
+			info:     FirecrackerInfo{Version: version},
+		}
+		fc.config.ReclaimGuestFreedMemory = reclaim
+		fc.config.ConfidentialGuest = confidential
+		return fc
+	}
+
+	// Free page reporting is supported: a 0MiB balloon is added.
+	fc := newFC("1.14.0", true, false)
+	assert.NoError(fc.fcSetBalloon(ctx))
+	assert.NotNil(fc.fcConfig.Balloon)
+	assert.Equal(int64(0), *fc.fcConfig.Balloon.AmountMib)
+	assert.True(*fc.fcConfig.Balloon.DeflateOnOom)
+	assert.True(fc.fcConfig.Balloon.FreePageReporting)
+
+	// The configuration handed over to Firecracker must carry the flag.
+	data, err := json.Marshal(fc.fcConfig)
+	assert.NoError(err)
+	assert.Contains(string(data), `"balloon":{"amount_mib":0,"deflate_on_oom":true,"free_page_reporting":true}`)
+
+	// Newer versions behave the same way.
+	fc = newFC("1.20.0", true, false)
+	assert.NoError(fc.fcSetBalloon(ctx))
+	assert.NotNil(fc.fcConfig.Balloon)
+
+	// Too old: no balloon device at all.
+	fc = newFC("1.13.0", true, false)
+	assert.NoError(fc.fcSetBalloon(ctx))
+	assert.Nil(fc.fcConfig.Balloon)
+
+	// Not enabled: no balloon device.
+	fc = newFC("1.14.0", false, false)
+	assert.NoError(fc.fcSetBalloon(ctx))
+	assert.Nil(fc.fcConfig.Balloon)
+
+	// Confidential guests cannot have their memory reclaimed.
+	fc = newFC("1.14.0", true, true)
+	assert.NoError(fc.fcSetBalloon(ctx))
+	assert.Nil(fc.fcConfig.Balloon)
+
+	// Malformed version.
+	fc = newFC("Firecracker v1.14.0", true, false)
+	assert.Error(fc.fcSetBalloon(ctx))
+	assert.Nil(fc.fcConfig.Balloon)
+
+	// Unknown version: the hypervisor binary cannot be run.
+	fc = newFC("", true, false)
+	assert.Error(fc.fcSetBalloon(ctx))
+	assert.Nil(fc.fcConfig.Balloon)
 }
 
 func TestFCClient(t *testing.T) {

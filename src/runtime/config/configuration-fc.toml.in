@@ -45,6 +45,20 @@ jailer_path = "@FCJAILERPATH@"
 # Your distribution recommends: @FCVALIDJAILERPATHS@
 valid_jailer_paths = @FCVALIDJAILERPATHS@
 
+# Reclaim guest freed memory.
+# Enabling this will result in the VM getting a 0MiB virtio-balloon device
+# with free page reporting enabled. The balloon never takes memory away from
+# the guest on its own, the hypervisor uses the free page reporting hints to
+# reclaim the memory freed by the guest.
+# This is useful for reducing the amount of memory used by a VM.
+# Enabling this feature may sometimes reduce the speed of memory access in
+# the VM.
+# Requires Firecracker v1.14.0 or newer. With older versions no balloon device
+# is added and a warning is logged.
+#
+# Default false
+reclaim_guest_freed_memory = false
+
 
 # Optional space-separated list of options to pass to the guest kernel.
 # For example, use `kernel_params = "vsyscall=emulate"` if you are having

@@ -89,6 +89,11 @@ const (
 // Specify the minimum version of firecracker supported
 var fcMinSupportedVersion = semver.MustParse("0.21.1")
 
+// Specify the minimum version of firecracker supporting balloon free page
+// reporting. Older versions can only be told about a balloon target size,
+// they cannot report the pages freed by the guest to the host.
+var fcMinFreePageReportingVersion = semver.MustParse("1.14.0")
+
 var fcKernelParams = []Param{
 	// The boot source is the first partition of the first block device added
 	{"pci", "off"},
@@ -631,6 +636,56 @@ func (fc *firecracker) fcSetVMBaseConfig(ctx context.Context, mem int64, vcpus i
 	fc.fcConfig.MachineConfig = cfg
 }
 
+// fcSetBalloon adds a 0MiB virtio-balloon device with free page reporting to
+// the VM configuration, so that the memory freed by the guest is returned to
+// the host. Firecracker only accepts free page reporting when the VM is
+// configured, hence this has to be part of the initial configuration and
+// cannot be turned on later through the API.
+func (fc *firecracker) fcSetBalloon(ctx context.Context) error {
+	span, _ := katatrace.Trace(ctx, fc.Logger(), "fcSetBalloon", fcTracingTags, map[string]string{"sandbox_id": fc.id})
+	defer span.End()
+
+	if !fc.config.ReclaimGuestFreedMemory || fc.config.ConfidentialGuest {
+		return nil
+	}
+
+	// The hypervisor version is only recorded once fcInit() has run, which
+	// happens after the configuration has been written, so ask for it here.
+	version := fc.info.Version
+	if version == "" {
+		var err error
+		if version, err = fc.getVersionNumber(); err != nil {
+			return err
+		}
+	}
+
+	v, err := semver.Make(version)
+	if err != nil {
+		return fmt.Errorf("Malformed firecracker version: %v", err)
+	}
+
+	if v.LT(fcMinFreePageReportingVersion) {
+		fc.Logger().WithField("version", version).Warnf("Firecracker does not support balloon free page reporting (needs v%s or newer), guest freed memory will not be reclaimed",
+			fcMinFreePageReportingVersion.String())
+		return nil
+	}
+
+	// A 0MiB balloon never takes memory away from the guest on its own, it
+	// only exists to carry the free page reporting hints.
+	amountMib := int64(0)
+	deflateOnOom := true
+
+	fc.fcConfig.Balloon = &models.Balloon{
+		AmountMib:         &amountMib,
+		DeflateOnOom:      &deflateOnOom,
+		FreePageReporting: true,
+	}
+
+	fc.Logger().Debug("fcSetBalloon: balloon with free page reporting enabled")
+
+	return nil
+}
+
 func (fc *firecracker) fcSetLogger(ctx context.Context) error {
 	span, _ := katatrace.Trace(ctx, fc.Logger(), "fcSetLogger", fcTracingTags, map[string]string{"sandbox_id": fc.id})
 	defer span.End()
@@ -742,6 +797,10 @@ func (fc *firecracker) fcInitConfiguration(ctx context.Context) error {
 
 	fc.fcSetVMBaseConfig(ctx, int64(fc.config.MemorySize),
 		int64(fc.config.NumVCPUs()), false)
+
+	if err = fc.fcSetBalloon(ctx); err != nil {
+		return err
+	}
 
 	kernelPath, err := fc.config.KernelAssetPath()
 	if err != nil {

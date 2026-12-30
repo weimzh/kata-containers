@@ -901,6 +901,7 @@ func newFirecrackerHypervisorConfig(h hypervisor) (vc.HypervisorConfig, error) {
 		DefaultBridges:           h.defaultBridges(),
 		DisableBlockDeviceUse:    false, // shared fs is not supported in Firecracker,
 		HugePages:                h.HugePages,
+		ReclaimGuestFreedMemory:  h.ReclaimGuestFreedMemory,
 		Debug:                    h.Debug,
 		DisableNestingChecks:     h.DisableNestingChecks,
 		BlockDeviceDriver:        blockDriver,

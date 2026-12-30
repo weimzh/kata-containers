@@ -29,6 +29,16 @@ type Balloon struct {
 
 	// Interval in seconds between refreshing statistics. A non-zero value will enable the statistics. Defaults to 0.
 	StatsPollingIntervals int64 `json:"stats_polling_interval_s,omitempty"`
+
+	// Whether the balloon should report the pages freed by the guest to the
+	// host, so that the host can reclaim them. Only supported by Firecracker
+	// v1.14.0 and newer, and it can only be set when the VM is configured.
+	//
+	// NOTE: this field is not part of the Firecracker API v1.4.0 spec this
+	// package was generated from; it was added by hand and is kept in sync
+	// with the `free_page_reporting` property added to
+	// pkg/firecracker/firecracker.yaml.
+	FreePageReporting bool `json:"free_page_reporting,omitempty"`
 }
 
 // Validate validates this balloon

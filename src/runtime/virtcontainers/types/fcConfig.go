@@ -23,4 +23,7 @@ type FcConfig struct {
 	Drives []*models.Drive `json:"drives,omitempty"`
 
 	NetworkInterfaces []*models.NetworkInterface `json:"network-interfaces,omitempty"`
+
+	// Balloon is only set when guest freed memory reclaim is enabled.
+	Balloon *models.Balloon `json:"balloon,omitempty"`
 }

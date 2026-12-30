@@ -838,6 +838,24 @@ func TestNewFirecrackerHypervisorConfig(t *testing.T) {
 		t.Errorf("Expected value for tx rate limiter %v, got %v", txRateLimiterMaxRate, config.TxRateLimiterMaxRate)
 	}
 
+	if config.ReclaimGuestFreedMemory {
+		t.Errorf("Expected reclaim guest freed memory to be disabled by default, got %v", config.ReclaimGuestFreedMemory)
+	}
+
+	// The balloon free page reporting of the Firecracker hypervisor is driven
+	// by this option, so it has to be carried over from the toml file.
+	reclaimHypervisor := hypervisor
+	if _, err := toml.Decode("reclaim_guest_freed_memory = true", &reclaimHypervisor); err != nil {
+		t.Fatal(err)
+	}
+	reclaimConfig, err := newFirecrackerHypervisorConfig(reclaimHypervisor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reclaimConfig.ReclaimGuestFreedMemory {
+		t.Errorf("Expected reclaim guest freed memory to be enabled, got %v", reclaimConfig.ReclaimGuestFreedMemory)
+	}
+
 	for _, tc := range []struct {
 		input   string
 		want    uint32
